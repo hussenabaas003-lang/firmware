@@ -319,9 +319,10 @@ bool buildNdefMessageFromStruct(const RFIDInterface::NdefMessage &src, std::vect
 PN532::PN532(CONNECTION_TYPE connection_type) {
     _connection_type = connection_type;
     _use_i2c = (connection_type == I2C || connection_type == I2C_SPI);
+    if (!nfc) return;
     // I2C modes get their bus in begin(): it depends on where the PN532 answers.
     if (!_use_i2c)
-        nfc.setInterface(
+        nfc->setInterface(
             bruceConfigPins.PN532_bus.sck,
             bruceConfigPins.PN532_bus.miso,
             bruceConfigPins.PN532_bus.mosi,
@@ -330,6 +331,8 @@ PN532::PN532(CONNECTION_TYPE connection_type) {
 }
 
 bool PN532::begin() {
+    if (!nfc) return false;
+
     // SPI mode never touches I2C (previously it still started i2c_bus, grabbing its pins).
     // The lease survives repeated begin() calls (e.g. Tag-O-Matic re-inits after an operation).
     if (_use_i2c && !_i2cLease) {
@@ -341,7 +344,7 @@ bool PN532::begin() {
         {
             I2CDeviceQuery query{PN532_I2C_ADDRESS};
             // An asleep PN532 may NACK the first probe: retry, and if it never ACKs, still hand
-            // the driver the user bus so nfc.begin() (reset + wakeup) can try.
+            // the driver the user bus so nfc->begin() (reset + wakeup) can try.
             query.retries = 3;
             query.fallbackToUser = true;
             _i2cLease = i2cLeaseDevice(query);
@@ -351,7 +354,7 @@ bool PN532::begin() {
             displayError("PN532: I2C bus unavailable", true);
             return false;
         }
-        nfc.setInterface(_i2cLease.wire()); // any bus: Wire, Wire1, M5 adapter...
+        nfc->setInterface(_i2cLease.wire()); // any bus: Wire, Wire1, M5 adapter...
     }
 
     PN532_DBG(
@@ -366,9 +369,9 @@ bool PN532::begin() {
     if (_use_i2c) i2c_check = i2cProbe(_i2cLease, PN532_I2C_ADDRESS);
     PN532_DBG("[PN532] begin: i2c_check=%d (addr 0x%02X)\n", (int)i2c_check, PN532_I2C_ADDRESS);
 
-    nfc.begin();
+    nfc->begin();
 
-    uint32_t versiondata = nfc.getFirmwareVersion();
+    uint32_t versiondata = nfc->getFirmwareVersion();
     PN532_DBG(
         "[PN532] begin: versiondata=0x%08lX result=%d\n",
         (unsigned long)versiondata,
@@ -379,12 +382,13 @@ bool PN532::begin() {
 }
 
 int PN532::read(int cardBaudRate) {
+    if (!nfc) return FAILURE;
     pageReadStatus = FAILURE;
 
     bool felica = false;
     if (cardBaudRate == PN532_MIFARE_ISO14443A) {
-        if (!nfc.startPassiveTargetIDDetection(cardBaudRate)) return TAG_NOT_PRESENT;
-        if (!nfc.readDetectedPassiveTargetID()) return FAILURE;
+        if (!nfc->startPassiveTargetIDDetection(cardBaudRate)) return TAG_NOT_PRESENT;
+        if (!nfc->readDetectedPassiveTargetID()) return FAILURE;
         format_data();
         set_uid();
     } else {
@@ -393,7 +397,7 @@ int PN532::read(int cardBaudRate) {
         uint8_t idm[8];
         uint8_t pmm[8];
         uint16_t sys_code_res;
-        if (!nfc.felica_Polling(sys_code, req_code, idm, pmm, &sys_code_res)) { return TAG_NOT_PRESENT; }
+        if (!nfc->felica_Polling(sys_code, req_code, idm, pmm, &sys_code_res)) { return TAG_NOT_PRESENT; }
         format_data_felica(idm, pmm, sys_code_res);
     }
 
@@ -404,10 +408,11 @@ int PN532::read(int cardBaudRate) {
 }
 
 int PN532::clone() {
-    if (!nfc.startPassiveTargetIDDetection()) return TAG_NOT_PRESENT;
-    if (!nfc.readDetectedPassiveTargetID()) return FAILURE;
+    if (!nfc) return FAILURE;
+    if (!nfc->startPassiveTargetIDDetection()) return TAG_NOT_PRESENT;
+    if (!nfc->readDetectedPassiveTargetID()) return FAILURE;
 
-    if (nfc.targetUid.sak != uid.sak) return TAG_NOT_MATCH;
+    if (nfc->targetUid.sak != uid.sak) return TAG_NOT_MATCH;
 
     uint8_t data[16];
     byte bcc = 0;
@@ -422,19 +427,19 @@ int PN532::clone() {
     data[i++] = uid.atqaByte[0];
     byte tmp = 0;
     while (i < 16) data[i++] = 0x62 + tmp++;
-    if (nfc.mifareclassic_WriteBlock0(data)) {
+    if (nfc->mifareclassic_WriteBlock0(data)) {
         return SUCCESS;
     } else {
         // Backdoor failed, try direct write
         uint8_t num = 0;
-        while ((!nfc.startPassiveTargetIDDetection() || !nfc.readDetectedPassiveTargetID()) && num++ < 5) {
+        while ((!nfc->startPassiveTargetIDDetection() || !nfc->readDetectedPassiveTargetID()) && num++ < 5) {
             displayTextLine("hold on...");
             delay(10);
         }
-        uid.size = nfc.targetUid.size;
-        for (uint8_t i = 0; i < uid.size; i++) uid.uidByte[i] = nfc.targetUid.uidByte[i];
+        uid.size = nfc->targetUid.size;
+        for (uint8_t i = 0; i < uid.size; i++) uid.uidByte[i] = nfc->targetUid.uidByte[i];
 
-        if (authenticate_mifare_classic(0) == SUCCESS && nfc.mifareclassic_WriteDataBlock(0, data)) {
+        if (authenticate_mifare_classic(0) == SUCCESS && nfc->mifareclassic_WriteDataBlock(0, data)) {
             return SUCCESS;
         }
     }
@@ -442,38 +447,42 @@ int PN532::clone() {
 }
 
 int PN532::erase() {
-    if (!nfc.startPassiveTargetIDDetection()) return TAG_NOT_PRESENT;
-    if (!nfc.readDetectedPassiveTargetID()) return FAILURE;
+    if (!nfc) return FAILURE;
+    if (!nfc->startPassiveTargetIDDetection()) return TAG_NOT_PRESENT;
+    if (!nfc->readDetectedPassiveTargetID()) return FAILURE;
 
     return erase_data_blocks();
 }
 
 int PN532::write(int cardBaudRate) {
+    if (!nfc) return FAILURE;
     if (cardBaudRate == PN532_MIFARE_ISO14443A) {
-        if (!nfc.startPassiveTargetIDDetection()) return TAG_NOT_PRESENT;
-        if (!nfc.readDetectedPassiveTargetID()) return FAILURE;
+        if (!nfc->startPassiveTargetIDDetection()) return TAG_NOT_PRESENT;
+        if (!nfc->readDetectedPassiveTargetID()) return FAILURE;
 
-        if (nfc.targetUid.sak != uid.sak) return TAG_NOT_MATCH;
+        if (nfc->targetUid.sak != uid.sak) return TAG_NOT_MATCH;
     } else {
         uint16_t sys_code = 0xFFFF; // Default sys code for FeliCa
         uint8_t req_code = 0x01;    // Default request code for FeliCa
         uint8_t idm[8];
         uint8_t pmm[8];
         uint16_t sys_code_res;
-        if (!nfc.felica_Polling(sys_code, req_code, idm, pmm, &sys_code_res)) { return TAG_NOT_PRESENT; }
+        if (!nfc->felica_Polling(sys_code, req_code, idm, pmm, &sys_code_res)) { return TAG_NOT_PRESENT; }
     }
 
     return write_data_blocks();
 }
 
 int PN532::write_ndef() {
-    if (!nfc.startPassiveTargetIDDetection()) return TAG_NOT_PRESENT;
-    if (!nfc.readDetectedPassiveTargetID()) return FAILURE;
+    if (!nfc) return FAILURE;
+    if (!nfc->startPassiveTargetIDDetection()) return TAG_NOT_PRESENT;
+    if (!nfc->readDetectedPassiveTargetID()) return FAILURE;
 
     return write_ndef_blocks();
 }
 
 int PN532::emulate() {
+    if (!nfc) return FAILURE;
     static constexpr uint8_t kInsSelectFile = 0xA4;
     static constexpr uint8_t kInsReadBinary = 0xB0;
     static constexpr uint8_t kInsUpdateBinary = 0xD6;
@@ -548,12 +557,12 @@ int PN532::emulate() {
     // Adafruit's SAMConfig() has a 1s "stay in Normal Mode" window that can
     // expire before arming (e.g. UI navigation delay) - reset()+wakeup()
     // refreshes it and starts each attempt from a clean chip state.
-    nfc.reset();
+    nfc->reset();
     delay(10);
-    nfc.wakeup();
+    nfc->wakeup();
     if (!wantFelica) {
         // Irrelevant to FeliCa's POL_REQ/POL_RES (always auto-answered).
-        if (!setParametersIso14443_4Picc(nfc)) {
+        if (!setParametersIso14443_4Picc(*nfc)) {
             PN532_DBG("[PN532] emulate: SetParameters(fISO14443-4_PICC) failed\n");
         }
     }
@@ -636,7 +645,7 @@ int PN532::emulate() {
         }
         yield();
         if (!targetReady && millis() >= nextArmTry) {
-            targetReady = tgInitAsTargetIrq(nfc, sensRes, nfcid1, nfcid2, pad, sysCode, !wantFelica);
+            targetReady = tgInitAsTargetIrq(*nfc, sensRes, nfcid1, nfcid2, pad, sysCode, !wantFelica);
             nextArmTry = millis() + 300;
             currentFile = TagFile::NONE;
             if (targetReady) targetArmed = true;
@@ -674,12 +683,12 @@ int PN532::emulate() {
         uint8_t request[255] = {0};
         uint8_t request_len = 0;
         uint8_t tgStatus = 0xFF;
-        bool gotData = tgGetDataIrq(nfc, request, sizeof(request), &request_len, &tgStatus);
+        bool gotData = tgGetDataIrq(*nfc, request, sizeof(request), &request_len, &tgStatus);
         // Chip can be briefly unresponsive to the first TgGetData after
         // arming - a couple short retries before giving up on the session.
         for (uint8_t retry = 0; !gotData && retry < 3; retry++) {
             delay(50);
-            gotData = tgGetDataIrq(nfc, request, sizeof(request), &request_len, &tgStatus);
+            gotData = tgGetDataIrq(*nfc, request, sizeof(request), &request_len, &tgStatus);
             if (gotData)
                 PN532_DBG(
                     "[PN532] emulate: tgGetData recovered after %d retr%s\n",
@@ -689,7 +698,7 @@ int PN532::emulate() {
         }
         if (!gotData) {
             PN532_DBG("[PN532] emulate: tgGetData transport failure -> re-arming\n");
-            nfc.inRelease();
+            nfc->inRelease();
             targetReady = false;
 #ifdef PN532_DEBUG
             dbgWasReady = false;
@@ -700,7 +709,7 @@ int PN532::emulate() {
         if (tgStatus == 0x29) {
             // Target genuinely released/deselected by the initiator.
             PN532_DBG("[PN532] emulate: target released by initiator (status 0x29) -> re-arming\n");
-            nfc.inRelease();
+            nfc->inRelease();
             targetReady = false;
             delay(20);
             continue;
@@ -805,7 +814,7 @@ int PN532::emulate() {
                 "[PN532] emulate: built empty/oversized response (%d bytes) -> re-arming\n",
                 (int)response.size()
             );
-            nfc.inRelease();
+            nfc->inRelease();
             targetReady = false;
             delay(20);
             continue;
@@ -816,15 +825,15 @@ int PN532::emulate() {
             response[response.size() - 2],
             response[response.size() - 1]
         );
-        if (!tgSetDataIrq(nfc, response.data(), static_cast<uint8_t>(response.size()))) {
+        if (!tgSetDataIrq(*nfc, response.data(), static_cast<uint8_t>(response.size()))) {
             PN532_DBG("[PN532] emulate: tgSetData failed -> re-arming\n");
-            nfc.inRelease();
+            nfc->inRelease();
             targetReady = false;
             delay(20);
         }
     }
 
-    nfc.inRelease();
+    nfc->inRelease();
     PN532_DBG(
         "[PN532] emulate: loop exit hadInteraction=%d targetArmed=%d returnToMenu=%d\n",
         (int)hadInteraction,
@@ -924,9 +933,10 @@ int PN532::save(const String &filename) {
 }
 
 String PN532::get_tag_type() {
-    String tag_type = nfc.PICC_GetTypeName(nfc.targetUid.sak);
+    if (!nfc) return "";
+    String tag_type = nfc->PICC_GetTypeName(nfc->targetUid.sak);
 
-    if (nfc.targetUid.sak == PICC_TYPE_MIFARE_UL) {
+    if (nfc->targetUid.sak == PICC_TYPE_MIFARE_UL) {
         switch (totalPages) {
             case 45: tag_type = "NTAG213"; break;
             case 135: tag_type = "NTAG215"; break;
@@ -939,26 +949,28 @@ String PN532::get_tag_type() {
 }
 
 void PN532::set_uid() {
-    uid.sak = nfc.targetUid.sak;
-    uid.size = nfc.targetUid.size;
+    if (!nfc) return;
+    uid.sak = nfc->targetUid.sak;
+    uid.size = nfc->targetUid.size;
 
-    for (byte i = 0; i < 2; i++) uid.atqaByte[i] = nfc.targetUid.atqaByte[i];
+    for (byte i = 0; i < 2; i++) uid.atqaByte[i] = nfc->targetUid.atqaByte[i];
 
-    for (byte i = 0; i < nfc.targetUid.size; i++) { uid.uidByte[i] = nfc.targetUid.uidByte[i]; }
+    for (byte i = 0; i < nfc->targetUid.size; i++) { uid.uidByte[i] = nfc->targetUid.uidByte[i]; }
 }
 
 void PN532::format_data() {
+    if (!nfc) return;
     byte bcc = 0;
 
     printableUID.picc_type = get_tag_type();
 
-    printableUID.sak = nfc.targetUid.sak < 0x10 ? "0" : "";
-    printableUID.sak += String(nfc.targetUid.sak, HEX);
+    printableUID.sak = nfc->targetUid.sak < 0x10 ? "0" : "";
+    printableUID.sak += String(nfc->targetUid.sak, HEX);
     printableUID.sak.toUpperCase();
 
     // UID
-    for (byte i = 0; i < nfc.targetUid.size; i++) { bcc = bcc ^ nfc.targetUid.uidByte[i]; }
-    printableUID.uid = hexToStr(nfc.targetUid.uidByte, nfc.targetUid.size);
+    for (byte i = 0; i < nfc->targetUid.size; i++) { bcc = bcc ^ nfc->targetUid.uidByte[i]; }
+    printableUID.uid = hexToStr(nfc->targetUid.uidByte, nfc->targetUid.size);
 
     // BCC
     printableUID.bcc = bcc < 0x10 ? "0" : "";
@@ -966,7 +978,7 @@ void PN532::format_data() {
     printableUID.bcc.toUpperCase();
 
     // ATQA
-    printableUID.atqa = hexToStr(nfc.targetUid.atqaByte, 2);
+    printableUID.atqa = hexToStr(nfc->targetUid.atqaByte, 2);
 }
 
 void PN532::format_data_felica(uint8_t idm[8], uint8_t pmm[8], uint16_t sys_code) {
@@ -1066,6 +1078,7 @@ int PN532::read_mifare_classic_data_blocks() {
 }
 
 int PN532::read_mifare_classic_data_sector(byte sector) {
+    if (!nfc) return FAILURE;
     byte firstBlock;
     byte no_of_blocks;
 
@@ -1090,7 +1103,7 @@ int PN532::read_mifare_classic_data_sector(byte sector) {
         strPage = "";
         blockAddr = firstBlock + blockOffset;
 
-        if (!nfc.mifareclassic_ReadDataBlock(blockAddr, buffer)) return FAILURE;
+        if (!nfc->mifareclassic_ReadDataBlock(blockAddr, buffer)) return FAILURE;
 
         strPage = hexToStr(buffer, 16);
 
@@ -1102,15 +1115,16 @@ int PN532::read_mifare_classic_data_sector(byte sector) {
 }
 
 int PN532::authenticate_mifare_classic(byte block) {
+    if (!nfc) return TAG_AUTH_ERROR;
     bruceConfig.ensureMifareKeysLoaded();
     uint8_t successA = 0;
     uint8_t successB = 0;
 
     for (auto key : keys) {
-        successA = nfc.mifareclassic_AuthenticateBlock(uid.uidByte, uid.size, block, 0, key);
+        successA = nfc->mifareclassic_AuthenticateBlock(uid.uidByte, uid.size, block, 0, key);
         if (successA) break;
 
-        if (!nfc.startPassiveTargetIDDetection() || !nfc.readDetectedPassiveTargetID()) {
+        if (!nfc->startPassiveTargetIDDetection() || !nfc->readDetectedPassiveTargetID()) {
             return TAG_NOT_PRESENT;
         }
     }
@@ -1123,20 +1137,20 @@ int PN532::authenticate_mifare_classic(byte block) {
                 keyA[i / 2] = strtoul(mifKey.substring(i, i + 2).c_str(), NULL, 16);
             }
 
-            successA = nfc.mifareclassic_AuthenticateBlock(uid.uidByte, uid.size, block, 0, keyA);
+            successA = nfc->mifareclassic_AuthenticateBlock(uid.uidByte, uid.size, block, 0, keyA);
             if (successA) break;
 
-            if (!nfc.startPassiveTargetIDDetection() || !nfc.readDetectedPassiveTargetID()) {
+            if (!nfc->startPassiveTargetIDDetection() || !nfc->readDetectedPassiveTargetID()) {
                 return TAG_NOT_PRESENT;
             }
         }
     }
 
     for (auto key : keys) {
-        successB = nfc.mifareclassic_AuthenticateBlock(uid.uidByte, uid.size, block, 1, key);
+        successB = nfc->mifareclassic_AuthenticateBlock(uid.uidByte, uid.size, block, 1, key);
         if (successB) break;
 
-        if (!nfc.startPassiveTargetIDDetection() || !nfc.readDetectedPassiveTargetID()) {
+        if (!nfc->startPassiveTargetIDDetection() || !nfc->readDetectedPassiveTargetID()) {
             return TAG_NOT_PRESENT;
         }
     }
@@ -1149,10 +1163,10 @@ int PN532::authenticate_mifare_classic(byte block) {
                 keyB[i / 2] = strtoul(mifKey.substring(i, i + 2).c_str(), NULL, 16);
             }
 
-            successB = nfc.mifareclassic_AuthenticateBlock(uid.uidByte, uid.size, block, 1, keyB);
+            successB = nfc->mifareclassic_AuthenticateBlock(uid.uidByte, uid.size, block, 1, keyB);
             if (successB) break;
 
-            if (!nfc.startPassiveTargetIDDetection() || !nfc.readDetectedPassiveTargetID()) {
+            if (!nfc->startPassiveTargetIDDetection() || !nfc->readDetectedPassiveTargetID()) {
                 return TAG_NOT_PRESENT;
             }
         }
@@ -1162,13 +1176,14 @@ int PN532::authenticate_mifare_classic(byte block) {
 }
 
 int PN532::read_mifare_ultralight_data_blocks() {
+    if (!nfc) return FAILURE;
     uint8_t success;
     byte buffer[18];
     byte i;
     String strPage = "";
 
     uint8_t buf[4];
-    nfc.mifareultralight_ReadPage(3, buf);
+    nfc->mifareultralight_ReadPage(3, buf);
     switch (buf[2]) {
         // NTAG213
         case 0x12: totalPages = 45; break;
@@ -1181,7 +1196,7 @@ int PN532::read_mifare_ultralight_data_blocks() {
     }
 
     for (byte page = 0; page < totalPages; page += 4) {
-        success = nfc.ntag2xx_ReadPage(page, buffer);
+        success = nfc->ntag2xx_ReadPage(page, buffer);
         if (!success) return FAILURE;
 
         for (byte offset = 0; offset < 4; offset++) {
@@ -1206,24 +1221,25 @@ int PN532::read_mifare_ultralight_data_blocks() {
 // T4T (SAK bit 0x20): SELECT NDEF App -> SELECT CC -> READ CC -> SELECT NDEF
 // file -> READ NLEN -> READ NDEF message, via inDataExchange()/InDataExchange.
 int PN532::read_ndef_t4t_data() {
+    if (!nfc) return FAILURE;
     // startPassiveTargetIDDetection() never sets _inListedTag (uninitialized,
     // was targeting garbage) - only one target requested, so always 1.
-    nfc._inListedTag = 1;
+    nfc->_inListedTag = 1;
 
     uint8_t rx[250];
     uint8_t rxLen;
 
     static uint8_t selApp[] = {0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01, 0x00};
     rxLen = sizeof(rx);
-    if (!nfc.inDataExchange(selApp, sizeof(selApp), rx, &rxLen) || !swOk(rx, rxLen)) return FAILURE;
+    if (!nfc->inDataExchange(selApp, sizeof(selApp), rx, &rxLen) || !swOk(rx, rxLen)) return FAILURE;
 
     static uint8_t selCC[] = {0x00, 0xA4, 0x00, 0x0C, 0x02, 0xE1, 0x03};
     rxLen = sizeof(rx);
-    if (!nfc.inDataExchange(selCC, sizeof(selCC), rx, &rxLen) || !swOk(rx, rxLen)) return FAILURE;
+    if (!nfc->inDataExchange(selCC, sizeof(selCC), rx, &rxLen) || !swOk(rx, rxLen)) return FAILURE;
 
     static uint8_t readCC[] = {0x00, 0xB0, 0x00, 0x00, 0x0F};
     rxLen = sizeof(rx);
-    if (!nfc.inDataExchange(readCC, sizeof(readCC), rx, &rxLen) || !swOk(rx, rxLen) || rxLen < 15 + 2) {
+    if (!nfc->inDataExchange(readCC, sizeof(readCC), rx, &rxLen) || !swOk(rx, rxLen) || rxLen < 15 + 2) {
         return FAILURE;
     }
     // CC: [7]=NDEF FileCtrl TLV tag(0x04) [8]=len(0x06) [9-10]=NDEF file ID [11-12]=max NDEF size
@@ -1240,11 +1256,11 @@ int PN532::read_ndef_t4t_data() {
         static_cast<uint8_t>(ndefFileId & 0xFF)
     };
     rxLen = sizeof(rx);
-    if (!nfc.inDataExchange(selNdef, sizeof(selNdef), rx, &rxLen) || !swOk(rx, rxLen)) return FAILURE;
+    if (!nfc->inDataExchange(selNdef, sizeof(selNdef), rx, &rxLen) || !swOk(rx, rxLen)) return FAILURE;
 
     static uint8_t readNlen[] = {0x00, 0xB0, 0x00, 0x00, 0x02};
     rxLen = sizeof(rx);
-    if (!nfc.inDataExchange(readNlen, sizeof(readNlen), rx, &rxLen) || rxLen < 4) return FAILURE;
+    if (!nfc->inDataExchange(readNlen, sizeof(readNlen), rx, &rxLen) || rxLen < 4) return FAILURE;
     uint16_t ndefLen = (static_cast<uint16_t>(rx[0]) << 8) | rx[1];
 
     printableUID.picc_type = "NDEF T4T";
@@ -1256,7 +1272,7 @@ int PN532::read_ndef_t4t_data() {
         uint8_t toRead = (ndefLen > 240) ? 240 : static_cast<uint8_t>(ndefLen);
         uint8_t readMsg[] = {0x00, 0xB0, 0x00, 0x02, toRead};
         rxLen = sizeof(rx);
-        if (nfc.inDataExchange(readMsg, sizeof(readMsg), rx, &rxLen) && rxLen >= toRead) {
+        if (nfc->inDataExchange(readMsg, sizeof(readMsg), rx, &rxLen) && rxLen >= toRead) {
             strAllPages += "NDEF: " + hexToStr(rx, toRead) + "\n";
         }
     }
@@ -1267,6 +1283,7 @@ int PN532::read_ndef_t4t_data() {
 }
 
 int PN532::read_felica_data() {
+    if (!nfc) return FAILURE;
     String strPage = "";
     totalPages = 14;
 
@@ -1276,7 +1293,7 @@ int PN532::read_felica_data() {
         uint16_t default_service_code[1] = {
             0x000B
         }; // Default service code for reading. Should works for every card
-        int res = nfc.felica_ReadWithoutEncryption(1, default_service_code, 1, block_list, block_data);
+        int res = nfc->felica_ReadWithoutEncryption(1, default_service_code, 1, block_list, block_data);
 
         for (size_t i = 0; i < 16; i++) {
             if (res) { // If card block read successfully, copy data to string
@@ -1343,6 +1360,7 @@ int PN532::write_data_blocks() {
 }
 
 bool PN532::write_mifare_classic_data_block(int block, String data) {
+    if (!nfc) return false;
     data.replace(" ", "");
     byte size = data.length() / 2;
     byte buffer[size];
@@ -1355,10 +1373,11 @@ bool PN532::write_mifare_classic_data_block(int block, String data) {
 
     if (authenticate_mifare_classic(block) != SUCCESS) return false;
 
-    return nfc.mifareclassic_WriteDataBlock(block, buffer);
+    return nfc->mifareclassic_WriteDataBlock(block, buffer);
 }
 
 bool PN532::write_mifare_ultralight_data_block(int block, String data) {
+    if (!nfc) return false;
     data.replace(" ", "");
     byte size = data.length() / 2;
     byte buffer[size];
@@ -1369,15 +1388,16 @@ bool PN532::write_mifare_ultralight_data_block(int block, String data) {
         buffer[i / 2] = strtoul(data.substring(i, i + 2).c_str(), NULL, 16);
     }
 
-    return nfc.ntag2xx_WritePage(block, buffer);
+    return nfc->ntag2xx_WritePage(block, buffer);
 }
 
 int PN532::write_felica_data_block(int block, String data) {
+    if (!nfc) return FAILURE;
     data.replace(" ", "");
     byte size = data.length() / 2;
     uint8_t block_data[1][16] = {0};
 
-    if (size != 16) { return false; }
+    if (size != 16) { return FAILURE; }
 
     for (size_t i = 0; i < data.length(); i += 2) {
         block_data[0][i / 2] = strtoul(data.substring(i, i + 2).c_str(), NULL, 16);
@@ -1390,7 +1410,7 @@ int PN532::write_felica_data_block(int block, String data) {
         0x0009
     }; // Default service code for writing. Should works for every card
 
-    return nfc.felica_WriteWithoutEncryption(1, default_service_code, block, block_list, block_data);
+    return nfc->felica_WriteWithoutEncryption(1, default_service_code, block, block_list, block_data);
 }
 
 int PN532::erase_data_blocks() {
@@ -1426,6 +1446,7 @@ int PN532::erase_data_blocks() {
 }
 
 int PN532::write_ndef_blocks() {
+    if (!nfc) return FAILURE;
     if (uid.sak != PICC_TYPE_MIFARE_UL) return TAG_NOT_MATCH;
 
     if (!rawNdefRecord.empty()) {
@@ -1441,7 +1462,7 @@ int PN532::write_ndef_blocks() {
 
         for (size_t i = 0; i < payload_size; i += 4) {
             int block = 4 + (i / 4);
-            if (!nfc.ntag2xx_WritePage(block, ndef_payload.data() + i)) return FAILURE;
+            if (!nfc->ntag2xx_WritePage(block, ndef_payload.data() + i)) return FAILURE;
         }
         return SUCCESS;
     }
@@ -1470,7 +1491,7 @@ int PN532::write_ndef_blocks() {
 
     for (int i = 0; i < payload_size; i += 4) {
         int block = 4 + (i / 4);
-        success = nfc.ntag2xx_WritePage(block, ndef_payload + i);
+        success = nfc->ntag2xx_WritePage(block, ndef_payload + i);
         if (!success) return FAILURE;
     }
 
