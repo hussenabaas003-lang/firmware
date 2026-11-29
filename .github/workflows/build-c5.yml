@@ -28,7 +28,7 @@ jobs:
 
       - name: Merge binaries for ESP32-C5
         run: |
-          python -m esptool --chip esp32c5 merge_bin -o .pio/build/esp32-c5-tft/merged-c5.bin \
+          python -m esptool --chip esp32c5 --flash_mode dio --flash_freq 40m merge_bin -o .pio/build/esp32-c5-tft/merged-c5.bin \
             0x0 .pio/build/esp32-c5-tft/bootloader.bin \
             0x8000 .pio/build/esp32-c5-tft/partitions.bin \
             0x10000 .pio/build/esp32-c5-tft/firmware.bin
