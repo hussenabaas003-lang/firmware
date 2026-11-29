@@ -28,7 +28,7 @@ public:
 #if defined(PN532_IRQ) && defined(PN532_RF_REST)
     Adafruit_PN532 nfc = Adafruit_PN532(PN532_IRQ, PN532_RF_REST);
 #else
-    Adafruit_PN532 nfc = Adafruit_PN532();
+    Adafruit_PN532 *nfc = nullptr;
 #endif
 
     /////////////////////////////////////////////////////////////////////////////////////
