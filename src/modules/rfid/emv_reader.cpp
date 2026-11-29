@@ -10,6 +10,18 @@
 namespace {
 constexpr size_t FrameSize = 280; // Extended PN532 frame + maximum 258-byte R-APDU
 const emv::Bytes Ack = {0, 0, 0xff, 0, 0xff, 0};
+
+#if defined(PN532_IRQ) && defined(PN532_RF_REST)
+template <typename T>
+Adafruit_PN532 *asEmvNfcPtr(T &obj) {
+    return &obj;
+}
+#else
+Adafruit_PN532 *asEmvNfcPtr(Adafruit_PN532 *ptr) {
+    return ptr;
+}
+#endif
+
 String cardText(const emv::Card &card) {
     String text = "Application: " + String(card.label.empty() ? "EMV" : card.label.c_str()) + "\nAID: ";
     for (auto b : card.aid) {
@@ -154,8 +166,8 @@ void EMVReader::setup() {
         case PN532_SPI_MODULE: _rfid = new PN532(PN532::SPI); break;
         default: displayError("EMV requires a PN532", true); return;
     }
-    nfc = &_rfid->nfc;
-    if (!_rfid->begin()) {
+    nfc = asEmvNfcPtr(_rfid->nfc);
+    if (!nfc || !_rfid->begin()) {
         displayError("PN532 initialization failed", true);
         return;
     }
