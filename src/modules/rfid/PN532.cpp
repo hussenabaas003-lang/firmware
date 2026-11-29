@@ -335,15 +335,6 @@ bool detectPassiveTagCompat(
 PN532::PN532(CONNECTION_TYPE connection_type) {
     _connection_type = connection_type;
     _use_i2c = (connection_type == I2C || connection_type == I2C_SPI);
-    Adafruit_PN532 *dev = asNfcPtr(nfc);
-    if (!dev) return;
-    if (!_use_i2c)
-        dev->setInterface(
-            bruceConfigPins.PN532_bus.sck,
-            bruceConfigPins.PN532_bus.miso,
-            bruceConfigPins.PN532_bus.mosi,
-            bruceConfigPins.PN532_bus.cs
-        );
 }
 
 bool PN532::begin() {
@@ -367,7 +358,6 @@ bool PN532::begin() {
             displayError("PN532: I2C bus unavailable", true);
             return false;
         }
-        dev->setInterface(_i2cLease.wire());
     }
 
     PN532_DBG(
@@ -382,7 +372,11 @@ bool PN532::begin() {
     if (_use_i2c) i2c_check = i2cProbe(_i2cLease, PN532_I2C_ADDRESS);
     PN532_DBG("[PN532] begin: i2c_check=%d (addr 0x%02X)\n", (int)i2c_check, PN532_I2C_ADDRESS);
 
-    dev->begin();
+    if (_use_i2c && _i2cLease && _i2cLease.wire()) {
+        dev->begin();
+    } else {
+        dev->begin();
+    }
 
     uint32_t versiondata = dev->getFirmwareVersion();
     PN532_DBG(
