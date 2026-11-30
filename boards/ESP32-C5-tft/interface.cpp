@@ -41,18 +41,21 @@ static DeviceTouch touchCfg() {
 ** Description:   initial setup for the device
 ***************************************************************************************/
 void _setup_gpio() {
-    bruceConfigPins.i2c_bus = {(gpio_num_t)4, (gpio_num_t)5}; // sda, scl (Grove)
-    bruceConfigPins.rfTx = 4;
-    bruceConfigPins.rfRx = 5;
-    bruceConfigPins.irTx = 3;
-    bruceConfigPins.irRx = 26;
+    // Keep I2C and IR off TFT_DC (4) and TFT_RST (3)
+    bruceConfigPins.i2c_bus = {(gpio_num_t)25, (gpio_num_t)26}; // sda, scl
+    bruceConfigPins.rfTx = 25;
+    bruceConfigPins.rfRx = 26;
+    bruceConfigPins.irTx = 27;
+    bruceConfigPins.irRx = 28;
     bruceConfigPins.rotation = 1;
     bruceConfigPins.uart_bus = {(gpio_num_t)12, (gpio_num_t)11}; // rx, tx
-    bruceConfigPins.gps_bus = {(gpio_num_t)4, (gpio_num_t)5};    // rx, tx
-    bruceConfigPins.badusb_bus = {(gpio_num_t)4, (gpio_num_t)5}; // rx, tx (CH9329)
-    // Board's default/generic SPI bus (used by drivers without their own bus, e.g. RC522-SPI)
+    bruceConfigPins.gps_bus = {(gpio_num_t)25, (gpio_num_t)26}; // rx, tx
+    bruceConfigPins.badusb_bus = {(gpio_num_t)25, (gpio_num_t)26}; // rx, tx (CH9329)
+
+    // Board's default/generic SPI bus
     bruceConfigPins.outer_bus = {(gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9};
     bruceConfigPins.PN532_bus = {(gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9};
+
     // CC1101/NRF24/SDCARD/W5500 share the same SPI bus (sck=6, miso=2, mosi=7)
     bruceConfigPins.CC1101_bus = {
         (gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9, (gpio_num_t)8, GPIO_NUM_NC
@@ -61,7 +64,7 @@ void _setup_gpio() {
         (gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9, (gpio_num_t)8
     }; // sck,miso,mosi,cs(ss),ce
     bruceConfigPins.SDCARD_bus = {
-        (gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)10
+        (gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9
     }; // sck,miso,mosi,cs
 #if !defined(LITE_VERSION)
     bruceConfigPins.W5500_bus = {
@@ -69,18 +72,12 @@ void _setup_gpio() {
     }; // sck,miso,mosi,cs,int,rst
 #endif
 
+    // Deselect all SPI slaves first
     pinMode(TFT_CS, OUTPUT);
     digitalWrite(TFT_CS, HIGH);
-    pinMode(TFT_MOSI, OUTPUT);
-    digitalWrite(TFT_MOSI, HIGH);
-    pinMode(TFT_SCLK, OUTPUT);
-
-    pinMode(TFT_RST, OUTPUT);
-    pinMode(TFT_DC, OUTPUT);
-    digitalWrite(TFT_DC, HIGH);
-
-#ifdef HAS_3_BUTTONS
-    hal_buttons_init(buttonsCfg(), 3);
+#ifdef TOUCH_CS
+    pinMode(TOUCH_CS, OUTPUT);
+    digitalWrite(TOUCH_CS, HIGH);
 #endif
     pinMode(bruceConfigPins.NRF24_bus.cs, OUTPUT);
     pinMode(bruceConfigPins.CC1101_bus.cs, OUTPUT);
@@ -89,16 +86,35 @@ void _setup_gpio() {
     pinMode(bruceConfigPins.W5500_bus.cs, OUTPUT);
     digitalWrite(bruceConfigPins.W5500_bus.cs, HIGH);
 #endif
-    pinMode(TFT_CS, OUTPUT);
-
     digitalWrite(bruceConfigPins.NRF24_bus.cs, HIGH);
     digitalWrite(bruceConfigPins.CC1101_bus.cs, HIGH);
     digitalWrite(bruceConfigPins.SDCARD_bus.cs, HIGH);
-    digitalWrite(TFT_CS, HIGH);
+
+    // Configure TFT control and SPI pins + clean hardware reset pulse
+    pinMode(TFT_MOSI, OUTPUT);
+    digitalWrite(TFT_MOSI, HIGH);
+    pinMode(TFT_SCLK, OUTPUT);
+    digitalWrite(TFT_SCLK, LOW);
+    pinMode(TFT_DC, OUTPUT);
+    digitalWrite(TFT_DC, HIGH);
+
+#ifdef TFT_RST
+    pinMode(TFT_RST, OUTPUT);
+    digitalWrite(TFT_RST, LOW);
+    delay(20);
+    digitalWrite(TFT_RST, HIGH);
+    delay(120);
+#endif
+
+#ifdef HAS_3_BUTTONS
+    hal_buttons_init(buttonsCfg(), 3);
+#endif
+
 #ifdef ILI9341_DRIVER
     bruceConfig.colorInverted = 0;
 #endif
 }
+
 /***************************************************************************************
 ** Function name: _post_setup_gpio()
 ** Location: main.cpp
