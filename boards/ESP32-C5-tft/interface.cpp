@@ -7,6 +7,10 @@
 #include "hal/inputs/touch.h"
 #include <interface.h>
 
+#ifndef TOUCH_CS
+#define TOUCH_CS 5
+#endif
+
 #ifdef HAS_3_BUTTONS
 #define UP_BTN 0
 #define SEL_BTN 28
@@ -21,7 +25,6 @@ static DeviceButtons buttonsCfg() { return DeviceButtons{UP_BTN, DW_BTN, SEL_BTN
 extern CYD28_TouchR touch; // defined by hal/inputs/touch.cpp
 static DeviceTouch touchCfg() {
     DeviceTouch cfg;
-    // The XPT2046 reports landscape (rotation 1) coordinates
     // rotation:        0      1      2      3
     const bool swapXY[4] = {true, false, true, false};
     const bool mirrorX[4] = {true, false, false, true};
@@ -38,59 +41,46 @@ static DeviceTouch touchCfg() {
 /***************************************************************************************
 ** Function name: _setup_gpio()
 ** Location: main.cpp
-** Description:   initial setup for the device
+** Description:   initial setup for the device with display priority
 ***************************************************************************************/
 void _setup_gpio() {
-    // Keep I2C, RF, GPS, BadUSB and IR off TFT_BL (25), RGB_LED (27), Buttons (0, 28, 1), and TFT pins (3, 4)
-    bruceConfigPins.i2c_bus = {GPIO_NUM_NC, GPIO_NUM_NC}; // sda, scl
+    // Isolate I2C, RF, IR, GPS, BadUSB and SD card to avoid pin/SPI conflicts with display
+    bruceConfigPins.i2c_bus = {GPIO_NUM_NC, GPIO_NUM_NC};
     bruceConfigPins.rfTx = GPIO_NUM_NC;
     bruceConfigPins.rfRx = GPIO_NUM_NC;
     bruceConfigPins.irTx = GPIO_NUM_NC;
     bruceConfigPins.irRx = GPIO_NUM_NC;
     bruceConfigPins.rotation = 1;
     bruceConfigPins.uart_bus = {(gpio_num_t)12, (gpio_num_t)11}; // rx, tx
-    bruceConfigPins.gps_bus = {GPIO_NUM_NC, GPIO_NUM_NC}; // rx, tx
-    bruceConfigPins.badusb_bus = {GPIO_NUM_NC, GPIO_NUM_NC}; // rx, tx (CH9329)
+    bruceConfigPins.gps_bus = {GPIO_NUM_NC, GPIO_NUM_NC};
+    bruceConfigPins.badusb_bus = {GPIO_NUM_NC, GPIO_NUM_NC};
 
-    // Board's default/generic SPI bus
-    bruceConfigPins.outer_bus = {(gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9};
-    bruceConfigPins.PN532_bus = {(gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9};
-
-    // CC1101/NRF24/SDCARD/W5500 share the same SPI bus (sck=6, miso=2, mosi=7)
+    bruceConfigPins.outer_bus = {GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC};
+    bruceConfigPins.PN532_bus = {GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC};
     bruceConfigPins.CC1101_bus = {
-        (gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9, (gpio_num_t)8, GPIO_NUM_NC
-    }; // sck,miso,mosi,cs,gdo0,gdo2
+        GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC
+    };
     bruceConfigPins.NRF24_bus = {
-        (gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9, (gpio_num_t)8
-    }; // sck,miso,mosi,cs(ss),ce
+        GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC
+    };
     bruceConfigPins.SDCARD_bus = {
-        (gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9
-    }; // sck,miso,mosi,cs
+        GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC
+    };
 #if !defined(LITE_VERSION)
     bruceConfigPins.W5500_bus = {
-        (gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9, (gpio_num_t)8, GPIO_NUM_NC
-    }; // sck,miso,mosi,cs,int,rst
+        GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC
+    };
 #endif
 
-    // Deselect all SPI slaves first
+    // Deselect TFT_CS (10) and TOUCH_CS (5) before driving SPI lines
     pinMode(TFT_CS, OUTPUT);
     digitalWrite(TFT_CS, HIGH);
-#ifdef TOUCH_CS
+#ifdef HAS_TOUCH
     pinMode(TOUCH_CS, OUTPUT);
     digitalWrite(TOUCH_CS, HIGH);
 #endif
-    pinMode(bruceConfigPins.NRF24_bus.cs, OUTPUT);
-    pinMode(bruceConfigPins.CC1101_bus.cs, OUTPUT);
-    pinMode(bruceConfigPins.SDCARD_bus.cs, OUTPUT);
-#if !defined(LITE_VERSION)
-    pinMode(bruceConfigPins.W5500_bus.cs, OUTPUT);
-    digitalWrite(bruceConfigPins.W5500_bus.cs, HIGH);
-#endif
-    digitalWrite(bruceConfigPins.NRF24_bus.cs, HIGH);
-    digitalWrite(bruceConfigPins.CC1101_bus.cs, HIGH);
-    digitalWrite(bruceConfigPins.SDCARD_bus.cs, HIGH);
 
-    // Configure TFT control and SPI pins + clean hardware reset pulse
+    // Configure TFT SPI and control pins + clean hardware reset pulse
     pinMode(TFT_MOSI, OUTPUT);
     digitalWrite(TFT_MOSI, HIGH);
     pinMode(TFT_SCLK, OUTPUT);
@@ -118,14 +108,13 @@ void _setup_gpio() {
 /***************************************************************************************
 ** Function name: _post_setup_gpio()
 ** Location: main.cpp
-** Description:   second stage gpio setup to make a few functions work
+** Description:   second stage gpio setup
 ***************************************************************************************/
 void _post_setup_gpio() {
     hal_bright_attach(TFT_BL);
     hal_bright_set(TFT_BL, 100);
 #ifdef HAS_TOUCH
-    hal_touch_init(touchCfg(), 0, true); // shares the display SPI bus
-    // calibration: loadTouchCalibration()/calibrateTouch() in main.cpp (NVS "touch_cal")
+    hal_touch_init(touchCfg(), 0, true);
 #endif
 }
 
