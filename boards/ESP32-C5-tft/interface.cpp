@@ -41,16 +41,16 @@ static DeviceTouch touchCfg() {
 ** Description:   initial setup for the device
 ***************************************************************************************/
 void _setup_gpio() {
-    // Keep I2C and IR off TFT_DC (4) and TFT_RST (3)
-    bruceConfigPins.i2c_bus = {(gpio_num_t)25, (gpio_num_t)26}; // sda, scl
-    bruceConfigPins.rfTx = 25;
-    bruceConfigPins.rfRx = 26;
-    bruceConfigPins.irTx = 27;
-    bruceConfigPins.irRx = 28;
+    // Keep I2C, RF, GPS, BadUSB and IR off TFT_BL (25), RGB_LED (27), Buttons (0, 28, 1), and TFT pins (3, 4)
+    bruceConfigPins.i2c_bus = {GPIO_NUM_NC, GPIO_NUM_NC}; // sda, scl
+    bruceConfigPins.rfTx = -1;
+    bruceConfigPins.rfRx = -1;
+    bruceConfigPins.irTx = -1;
+    bruceConfigPins.irRx = -1;
     bruceConfigPins.rotation = 1;
     bruceConfigPins.uart_bus = {(gpio_num_t)12, (gpio_num_t)11}; // rx, tx
-    bruceConfigPins.gps_bus = {(gpio_num_t)25, (gpio_num_t)26}; // rx, tx
-    bruceConfigPins.badusb_bus = {(gpio_num_t)25, (gpio_num_t)26}; // rx, tx (CH9329)
+    bruceConfigPins.gps_bus = {GPIO_NUM_NC, GPIO_NUM_NC}; // rx, tx
+    bruceConfigPins.badusb_bus = {GPIO_NUM_NC, GPIO_NUM_NC}; // rx, tx (CH9329)
 
     // Board's default/generic SPI bus
     bruceConfigPins.outer_bus = {(gpio_num_t)6, (gpio_num_t)2, (gpio_num_t)7, (gpio_num_t)9};
