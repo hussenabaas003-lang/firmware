@@ -43,10 +43,10 @@ static DeviceTouch touchCfg() {
 void _setup_gpio() {
     // Keep I2C, RF, GPS, BadUSB and IR off TFT_BL (25), RGB_LED (27), Buttons (0, 28, 1), and TFT pins (3, 4)
     bruceConfigPins.i2c_bus = {GPIO_NUM_NC, GPIO_NUM_NC}; // sda, scl
-    bruceConfigPins.rfTx = -1;
-    bruceConfigPins.rfRx = -1;
-    bruceConfigPins.irTx = -1;
-    bruceConfigPins.irRx = -1;
+    bruceConfigPins.rfTx = GPIO_NUM_NC;
+    bruceConfigPins.rfRx = GPIO_NUM_NC;
+    bruceConfigPins.irTx = GPIO_NUM_NC;
+    bruceConfigPins.irRx = GPIO_NUM_NC;
     bruceConfigPins.rotation = 1;
     bruceConfigPins.uart_bus = {(gpio_num_t)12, (gpio_num_t)11}; // rx, tx
     bruceConfigPins.gps_bus = {GPIO_NUM_NC, GPIO_NUM_NC}; // rx, tx
